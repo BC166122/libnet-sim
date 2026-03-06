@@ -11,241 +11,410 @@ const VLANS = [
 const DEVICES = {
   internet: { id: "internet", label: "互联网", icon: "🌐", x: 500, y: 38, type: "cloud" },
   fw: {
-    id: "fw", label: "防火墙\nFW-01", icon: "🔥", x: 500, y: 115, type: "firewall",
-    config: `! 防火墙 FW-01 (NAT + ACL)
-ip access-list extended READER_BLOCK
- deny ip 192.168.10.0 0.0.0.255 192.168.20.0 0.0.0.255
- deny ip 192.168.10.0 0.0.0.255 192.168.30.0 0.0.0.255
- permit ip any any
-!
-interface GigabitEthernet0/0
- description WAN_to_ISP
- ip address 203.0.113.1 255.255.255.252
- ip nat outside
-!
-interface GigabitEthernet0/1
- description LAN_to_Core
- ip address 192.168.1.1 255.255.255.252
- ip nat inside
- ip access-group READER_BLOCK in
-!
-ip nat inside source list 1 int Gi0/0 overload
-access-list 1 permit 192.168.0.0 0.0.255.255`
+    id: "fw", label: "出口路由器\nAR2220", icon: "🔥", x: 500, y: 115, type: "firewall",
+    config: `# 出口路由器 AR2220 (华为 VRP)
+<Huawei> system-view
+[Huawei] sysname GW-AR2220
+
+# WAN 口接 ISP
+[GW-AR2220] interface GigabitEthernet 0/0/0
+[GW-AR2220-GE0/0/0] ip address 203.0.113.1 255.255.255.252
+[GW-AR2220-GE0/0/0] quit
+
+# LAN 口接核心交换机
+[GW-AR2220] interface GigabitEthernet 0/0/1
+[GW-AR2220-GE0/0/1] ip address 192.168.1.1 255.255.255.252
+[GW-AR2220-GE0/0/1] quit
+
+# 默认路由 + 内网回程路由
+[GW-AR2220] ip route-static 0.0.0.0 0.0.0.0 203.0.113.2
+[GW-AR2220] ip route-static 192.168.10.0 255.255.255.0 192.168.1.2
+[GW-AR2220] ip route-static 192.168.20.0 255.255.255.0 192.168.1.2
+[GW-AR2220] ip route-static 192.168.30.0 255.255.255.0 192.168.1.2
+
+# ACL 2000 定义内网流量（用于 NAT）
+[GW-AR2220] acl number 2000
+[GW-AR2220-acl-basic-2000] rule 5 permit source 192.168.0.0 0.0.255.255
+[GW-AR2220-acl-basic-2000] quit
+
+# NAT Outbound（PAT 地址转换）
+[GW-AR2220] interface GigabitEthernet 0/0/0
+[GW-AR2220-GE0/0/0] nat outbound 2000
+[GW-AR2220-GE0/0/0] quit
+
+# ACL 3001 安全策略
+[GW-AR2220] acl number 3001
+[GW-AR2220-acl-adv-3001] rule 5 deny ip source 192.168.10.0 0.0.0.255 destination 192.168.20.0 0.0.0.255
+[GW-AR2220-acl-adv-3001] rule 100 permit ip
+[GW-AR2220-acl-adv-3001] quit
+
+# 验证
+[GW-AR2220] display nat outbound
+[GW-AR2220] display ip routing-table`
   },
   core: {
-    id: "core", label: "核心交换机\nCore-SW", icon: "⬡", x: 500, y: 210, type: "core-switch",
-    config: `! 核心交换机 Core-SW (L3 路由 + SVI)
-vlan 10
- name READERS
-vlan 20
- name STAFF
-vlan 30
- name SERVERS
-vlan 40
- name WIRELESS
-vlan 99
- name MANAGEMENT
-!
-interface Vlan10
- ip address 192.168.10.1 255.255.255.0
- ip helper-address 192.168.30.10
-!
-interface Vlan20
- ip address 192.168.20.1 255.255.255.0
-!
-interface Vlan30
- ip address 192.168.30.1 255.255.255.0
-!
-interface Vlan40
- ip address 192.168.40.1 255.255.255.0
-!
-spanning-tree vlan 10,20,30,40 priority 4096
-ip routing`
+    id: "core", label: "核心交换机\nS5700", icon: "⬡", x: 500, y: 210, type: "core-switch",
+    config: `# 核心交换机 S5700 (华为 VRP)
+<Huawei> system-view
+[Huawei] sysname Core-SW
+
+# 创建所有 VLAN
+[Core-SW] vlan batch 10 20 30 40 99
+
+# 配置 SVI 网关 + DHCP 中继
+[Core-SW] interface Vlanif 10
+[Core-SW-Vlanif10] ip address 192.168.10.1 255.255.255.0
+[Core-SW-Vlanif10] dhcp select relay
+[Core-SW-Vlanif10] dhcp relay server-ip 192.168.30.10
+[Core-SW-Vlanif10] quit
+
+[Core-SW] interface Vlanif 20
+[Core-SW-Vlanif20] ip address 192.168.20.1 255.255.255.0
+[Core-SW-Vlanif20] dhcp select relay
+[Core-SW-Vlanif20] dhcp relay server-ip 192.168.30.10
+[Core-SW-Vlanif20] quit
+
+[Core-SW] interface Vlanif 30
+[Core-SW-Vlanif30] ip address 192.168.30.1 255.255.255.0
+[Core-SW-Vlanif30] quit
+
+[Core-SW] interface Vlanif 40
+[Core-SW-Vlanif40] ip address 192.168.40.1 255.255.255.0
+[Core-SW-Vlanif40] dhcp select relay
+[Core-SW-Vlanif40] dhcp relay server-ip 192.168.30.10
+[Core-SW-Vlanif40] quit
+
+[Core-SW] interface Vlanif 99
+[Core-SW-Vlanif99] ip address 192.168.99.1 255.255.255.0
+[Core-SW-Vlanif99] quit
+
+# 开启三层路由
+[Core-SW] ip routing-enable
+
+# STP 根桥
+[Core-SW] stp enable
+[Core-SW] stp mode rstp
+[Core-SW] stp priority 4096
+
+# ACL 3001 读者隔离
+[Core-SW] acl number 3001
+[Core-SW-acl-adv-3001] rule 5 deny ip source 192.168.10.0 0.0.0.255 destination 192.168.20.0 0.0.0.255
+[Core-SW-acl-adv-3001] rule 10 deny ip source 192.168.10.0 0.0.0.255 destination 192.168.99.0 0.0.0.255
+[Core-SW-acl-adv-3001] rule 100 permit ip
+[Core-SW-acl-adv-3001] quit
+
+[Core-SW] interface Vlanif 10
+[Core-SW-Vlanif10] traffic-filter inbound acl 3001
+[Core-SW-Vlanif10] quit
+
+# 验证
+[Core-SW] display vlan
+[Core-SW] display ip interface brief
+[Core-SW] display acl 3001`
   },
   dist1: {
     id: "dist1", label: "汇聚SW1\n(读者/无线)", icon: "▣", x: 260, y: 320, type: "dist-switch",
-    config: `! 汇聚交换机 Dist-SW1
-interface GigabitEthernet0/1
- description Uplink_Core
- switchport mode trunk
- switchport trunk allowed vlan 10,40,99
-!
-interface GigabitEthernet0/2
- description To_Acc-SW1
- switchport mode trunk
- switchport trunk allowed vlan 10,99
-!
-interface GigabitEthernet0/3
- description To_WLC
- switchport mode trunk
- switchport trunk allowed vlan 40,99
-!
-spanning-tree vlan 10,40 priority 8192`
+    config: `# 汇聚交换机 Dist-SW1 S3700 (读者/无线侧)
+<Huawei> system-view
+[Huawei] sysname Dist-SW1
+[Dist-SW1] vlan batch 10 40 99
+
+# 上行口接核心交换机
+[Dist-SW1] interface GigabitEthernet 0/0/1
+[Dist-SW1-GE0/0/1] port link-type trunk
+[Dist-SW1-GE0/0/1] port trunk allow-pass vlan 10 40 99
+[Dist-SW1-GE0/0/1] quit
+
+# 下行接 Acc-SW1（阅览室）
+[Dist-SW1] interface GigabitEthernet 0/0/2
+[Dist-SW1-GE0/0/2] port link-type trunk
+[Dist-SW1-GE0/0/2] port trunk allow-pass vlan 10 99
+[Dist-SW1-GE0/0/2] quit
+
+# 下行接 Acc-SW2（借阅台）
+[Dist-SW1] interface GigabitEthernet 0/0/3
+[Dist-SW1-GE0/0/3] port link-type trunk
+[Dist-SW1-GE0/0/3] port trunk allow-pass vlan 10 99
+[Dist-SW1-GE0/0/3] quit
+
+# 下行接无线控制器 AC6005
+[Dist-SW1] interface GigabitEthernet 0/0/4
+[Dist-SW1-GE0/0/4] port link-type trunk
+[Dist-SW1-GE0/0/4] port trunk allow-pass vlan 10 40 99
+[Dist-SW1-GE0/0/4] quit
+
+[Dist-SW1] stp enable
+[Dist-SW1] stp mode rstp
+[Dist-SW1] stp priority 8192
+
+[Dist-SW1] display port vlan`
   },
   dist2: {
     id: "dist2", label: "汇聚SW2\n(馆员/服务器)", icon: "▣", x: 740, y: 320, type: "dist-switch",
-    config: `! 汇聚交换机 Dist-SW2
-interface GigabitEthernet0/1
- description Uplink_Core
- switchport mode trunk
- switchport trunk allowed vlan 20,30,99
-!
-interface GigabitEthernet0/2
- description To_Staff_SW
- switchport mode trunk
- switchport trunk allowed vlan 20,99
-!
-interface GigabitEthernet0/3
- description To_Server_SW
- switchport mode trunk
- switchport trunk allowed vlan 30,99
-!
-spanning-tree vlan 20,30 priority 8192`
+    config: `# 汇聚交换机 Dist-SW2 S3700 (馆员/服务器侧)
+<Huawei> system-view
+[Huawei] sysname Dist-SW2
+[Dist-SW2] vlan batch 20 30 99
+
+[Dist-SW2] interface GigabitEthernet 0/0/1
+[Dist-SW2-GE0/0/1] port link-type trunk
+[Dist-SW2-GE0/0/1] port trunk allow-pass vlan 20 30 99
+[Dist-SW2-GE0/0/1] quit
+
+[Dist-SW2] interface GigabitEthernet 0/0/2
+[Dist-SW2-GE0/0/2] port link-type trunk
+[Dist-SW2-GE0/0/2] port trunk allow-pass vlan 20 99
+[Dist-SW2-GE0/0/2] quit
+
+[Dist-SW2] interface GigabitEthernet 0/0/3
+[Dist-SW2-GE0/0/3] port link-type trunk
+[Dist-SW2-GE0/0/3] port trunk allow-pass vlan 30 99
+[Dist-SW2-GE0/0/3] quit
+
+[Dist-SW2] stp enable
+[Dist-SW2] stp mode rstp
+[Dist-SW2] stp priority 8192`
   },
   acc1: {
     id: "acc1", label: "接入SW1\n(阅览室)", icon: "□", x: 120, y: 430, type: "access-switch",
-    config: `! 接入交换机 Acc-SW1 (阅览室)
-interface range FastEthernet0/1-20
- switchport mode access
- switchport access vlan 10
- spanning-tree portfast
- storm-control broadcast level 20
-!
-interface GigabitEthernet0/1
- switchport mode trunk
- switchport trunk allowed vlan 10,99`
+    config: `# 接入交换机 Acc-SW1 S3700 (阅览室)
+<Huawei> system-view
+[Huawei] sysname Acc-SW1
+[Acc-SW1] vlan batch 10 99
+
+# 上行 Trunk 口
+[Acc-SW1] interface GigabitEthernet 0/0/1
+[Acc-SW1-GE0/0/1] port link-type trunk
+[Acc-SW1-GE0/0/1] port trunk allow-pass vlan 10 99
+[Acc-SW1-GE0/0/1] quit
+
+# 读者接入端口批量配置
+[Acc-SW1] port-group group-member Ethernet 0/0/1 to Ethernet 0/0/20
+[Acc-SW1-port-group] port link-type access
+[Acc-SW1-port-group] port default vlan 10
+[Acc-SW1-port-group] stp edged-port enable
+[Acc-SW1-port-group] storm-control broadcast min-rate 1000 max-rate 2000
+[Acc-SW1-port-group] storm-control enable
+[Acc-SW1-port-group] quit
+
+[Acc-SW1] stp enable
+[Acc-SW1] stp mode rstp
+[Acc-SW1] display port vlan`
   },
   acc2: {
     id: "acc2", label: "接入SW2\n(借阅台)", icon: "□", x: 310, y: 430, type: "access-switch",
-    config: `! 接入交换机 Acc-SW2 (借阅台)
-interface range FastEthernet0/1-12
- switchport mode access
- switchport access vlan 10
- spanning-tree portfast
-!
-interface GigabitEthernet0/1
- switchport mode trunk
- switchport trunk allowed vlan 10,99`
+    config: `# 接入交换机 Acc-SW2 S3700 (借阅台)
+<Huawei> system-view
+[Huawei] sysname Acc-SW2
+[Acc-SW2] vlan batch 10 99
+
+[Acc-SW2] interface GigabitEthernet 0/0/1
+[Acc-SW2-GE0/0/1] port link-type trunk
+[Acc-SW2-GE0/0/1] port trunk allow-pass vlan 10 99
+[Acc-SW2-GE0/0/1] quit
+
+[Acc-SW2] port-group group-member Ethernet 0/0/1 to Ethernet 0/0/12
+[Acc-SW2-port-group] port link-type access
+[Acc-SW2-port-group] port default vlan 10
+[Acc-SW2-port-group] stp edged-port enable
+[Acc-SW2-port-group] quit
+
+[Acc-SW2] stp enable
+[Acc-SW2] stp mode rstp`
   },
   acc3: {
     id: "acc3", label: "接入SW3\n(办公室)", icon: "□", x: 680, y: 430, type: "access-switch",
-    config: `! 接入交换机 Acc-SW3 (馆员办公)
-interface range FastEthernet0/1-12
- switchport mode access
- switchport access vlan 20
- spanning-tree portfast
-!
-interface GigabitEthernet0/1
- switchport mode trunk
- switchport trunk allowed vlan 20,99
-!
-! STAFF → SERVER 访问控制
-ip access-list extended STAFF_POLICY
- permit tcp 192.168.20.0 0.0.0.255 192.168.30.0 0.0.0.255 established
- permit ip 192.168.20.0 0.0.0.255 192.168.30.0 0.0.0.255`
+    config: `# 接入交换机 Acc-SW3 S3700 (馆员办公室)
+<Huawei> system-view
+[Huawei] sysname Acc-SW3
+[Acc-SW3] vlan batch 20 99
+
+[Acc-SW3] interface GigabitEthernet 0/0/1
+[Acc-SW3-GE0/0/1] port link-type trunk
+[Acc-SW3-GE0/0/1] port trunk allow-pass vlan 20 99
+[Acc-SW3-GE0/0/1] quit
+
+[Acc-SW3] port-group group-member Ethernet 0/0/1 to Ethernet 0/0/12
+[Acc-SW3-port-group] port link-type access
+[Acc-SW3-port-group] port default vlan 20
+[Acc-SW3-port-group] stp edged-port enable
+[Acc-SW3-port-group] quit
+
+# 馆员 → 服务器访问策略（应用在 Core-SW Vlanif20）
+# acl number 3002
+# rule 5 permit ip source 192.168.20.0 0.0.0.255 destination 192.168.30.0 0.0.0.255
+# rule 10 deny ip source 192.168.20.0 0.0.0.255 destination 192.168.10.0 0.0.0.255
+
+[Acc-SW3] stp enable
+[Acc-SW3] stp mode rstp`
   },
   serversw: {
     id: "serversw", label: "服务器SW\nSrv-SW", icon: "▦", x: 890, y: 430, type: "server-switch",
-    config: `! 服务器交换机 Srv-SW
-interface FastEthernet0/1
- description DHCP_DNS_Server
- switchport access vlan 30
-!
-interface FastEthernet0/2
- description Web_OPAC
- switchport access vlan 30
-!
-interface FastEthernet0/3
- description FTP_Server
- switchport access vlan 30
-!
-interface GigabitEthernet0/1
- switchport mode trunk
- switchport trunk allowed vlan 30,99`
+    config: `# 服务器交换机 Srv-SW S3700
+<Huawei> system-view
+[Huawei] sysname Srv-SW
+[Srv-SW] vlan batch 30 99
+
+[Srv-SW] interface GigabitEthernet 0/0/1
+[Srv-SW-GE0/0/1] port link-type trunk
+[Srv-SW-GE0/0/1] port trunk allow-pass vlan 30 99
+[Srv-SW-GE0/0/1] quit
+
+# DHCP+DNS 服务器接口
+[Srv-SW] interface Ethernet 0/0/1
+[Srv-SW-Eth0/0/1] port link-type access
+[Srv-SW-Eth0/0/1] port default vlan 30
+[Srv-SW-Eth0/0/1] quit
+
+# OPAC Web 服务器接口
+[Srv-SW] interface Ethernet 0/0/2
+[Srv-SW-Eth0/0/2] port link-type access
+[Srv-SW-Eth0/0/2] port default vlan 30
+[Srv-SW-Eth0/0/2] quit
+
+# FTP 资源库服务器接口
+[Srv-SW] interface Ethernet 0/0/3
+[Srv-SW-Eth0/0/3] port link-type access
+[Srv-SW-Eth0/0/3] port default vlan 30
+[Srv-SW-Eth0/0/3] quit`
   },
   wlc: {
-    id: "wlc", label: "无线控制器\nWLC", icon: "📡", x: 180, y: 545, type: "wireless",
-    config: `! 无线控制器 WLC
-wlan Library-Public 1
- client vlan 10
- security wpa2 psk ascii LibGuest2026
- broadcast-ssid enable
- band-select enable
-!
-wlan Library-Staff 2
- client vlan 20
- security wpa2 enterprise
- broadcast-ssid disable
-!
-ap dot11 24ghz channel least-congested
-ap dot11 5ghz channel dca`
+    id: "wlc", label: "无线控制器\nAC6005", icon: "📡", x: 180, y: 545, type: "wireless",
+    config: `# 无线控制器 AC6005 (华为 VRP)
+<Huawei> system-view
+[Huawei] sysname AC6005
+
+# 上行 Trunk 口
+[AC6005] interface GigabitEthernet 0/0/1
+[AC6005-GE0/0/1] port link-type trunk
+[AC6005-GE0/0/1] port trunk allow-pass vlan 10 40 99
+[AC6005-GE0/0/1] quit
+
+# 创建 AP 组
+[AC6005] wlan
+[AC6005-wlan-view] ap-group name library-aps
+
+# SSID 模板：读者（Library-Public）
+[AC6005-wlan-view] ssid-profile name Library-Public
+[AC6005-wlan-ssid-prof-Library-Public] ssid Library-Public
+[AC6005-wlan-ssid-prof-Library-Public] quit
+
+# 安全模板：读者 WPA2-PSK
+[AC6005-wlan-view] security-profile name sec-public
+[AC6005-wlan-sec-prof-sec-public] security wpa2 psk pass-phrase LibGuest2026 aes
+[AC6005-wlan-sec-prof-sec-public] quit
+
+# SSID 模板：馆员（Library-Staff）
+[AC6005-wlan-view] ssid-profile name Library-Staff
+[AC6005-wlan-ssid-prof-Library-Staff] ssid Library-Staff
+[AC6005-wlan-ssid-prof-Library-Staff] quit
+
+# VAP 模板：读者绑定 VLAN10
+[AC6005-wlan-view] vap-profile name vap-readers
+[AC6005-wlan-vap-prof-vap-readers] forward-mode tunnel
+[AC6005-wlan-vap-prof-vap-readers] service-vlan vlan-id 10
+[AC6005-wlan-vap-prof-vap-readers] ssid-profile Library-Public
+[AC6005-wlan-vap-prof-vap-readers] security-profile sec-public
+[AC6005-wlan-vap-prof-vap-readers] quit
+
+# AP 免认证上线
+[AC6005-wlan-view] ap auth-mode no-auth
+[AC6005-wlan-view] quit
+
+# 验证
+[AC6005] display ap all
+[AC6005] display vap all`
   },
   ap1: { id: "ap1", label: "AP-1\n一楼大厅", icon: "◎", x: 80, y: 640, type: "ap" },
   ap2: { id: "ap2", label: "AP-2\n二楼阅览", icon: "◎", x: 190, y: 640, type: "ap" },
   ap3: { id: "ap3", label: "AP-3\n三楼自习", icon: "◎", x: 300, y: 640, type: "ap" },
   dhcpdns: {
     id: "dhcpdns", label: "DHCP+DNS\n.30.10", icon: "🖥", x: 810, y: 545, type: "server",
-    config: `! DHCP + DNS 服务器 (192.168.30.10)
-ip dhcp pool READERS
- network 192.168.10.0 255.255.255.0
- default-router 192.168.10.1
- dns-server 192.168.30.10
- lease 0 8
-!
-ip dhcp pool STAFF
- network 192.168.20.0 255.255.255.0
- default-router 192.168.20.1
- dns-server 192.168.30.10
- lease 1
-!
-ip dhcp excluded-address 192.168.10.1 192.168.10.20
-ip dhcp excluded-address 192.168.20.1 192.168.20.20
-!
-dns-zone library.local
- A library.local          192.168.30.11
- A ftp.library.local      192.168.30.12
- A opac.library.local     192.168.30.11`
+    config: `# DHCP+DNS 服务器 (eNSP Server, IP: 192.168.30.10)
+# 在 eNSP 中双击 Server → 服务器信息 标签页配置
+
+静态 IP 设置：
+  IP 地址  : 192.168.30.10
+  子网掩码 : 255.255.255.0
+  网关     : 192.168.30.1
+
+DHCP 服务（Server → DHCP 标签）：
+  地址池1 - 读者区 VLAN10：
+    起始IP : 192.168.10.21
+    结束IP : 192.168.10.200
+    掩码   : 255.255.255.0
+    网关   : 192.168.10.1
+    DNS    : 192.168.30.10
+    租约   : 8小时
+
+  地址池2 - 馆员区 VLAN20：
+    起始IP : 192.168.20.21
+    结束IP : 192.168.20.100
+    掩码   : 255.255.255.0
+    网关   : 192.168.20.1
+    DNS    : 192.168.30.10
+
+  地址池3 - 无线区 VLAN40：
+    起始IP : 192.168.40.21
+    结束IP : 192.168.40.150
+    掩码   : 255.255.255.0
+    网关   : 192.168.40.1
+
+DNS 服务（Server → DNS 标签）：
+  library.local        → 192.168.30.11
+  opac.library.local   → 192.168.30.11
+  ftp.library.local    → 192.168.30.12`
   },
   web: {
     id: "web", label: "OPAC Web\n.30.11", icon: "🌐", x: 910, y: 545, type: "server",
-    config: `! OPAC Web Server (192.168.30.11)
-server {
-  listen 80;
-  listen 443 ssl;
-  server_name library.local opac.library.local;
-  ssl_certificate  /etc/ssl/library.crt;
-  ssl_certificate_key /etc/ssl/library.key;
+    config: `# OPAC Web 服务器 (eNSP Server, IP: 192.168.30.11)
+# 在 eNSP 中双击 Server → 服务器信息 标签页配置
 
-  # HTTP → HTTPS
-  if ($scheme = http) {
-    return 301 https://$host$request_uri;
-  }
-  root /var/www/opac;
-  index index.html;
+静态 IP 设置：
+  IP 地址  : 192.168.30.11
+  子网掩码 : 255.255.255.0
+  网关     : 192.168.30.1
 
-  # 仅允许内网
-  allow 192.168.10.0/24;
-  allow 192.168.20.0/24;
-  deny  all;
-}`
+开启 HTTP 服务：
+  Server → HTTPServer 标签
+  → 勾选「启动」
+  → 文件根目录使用默认或自定义
+
+访问验证：
+  读者PC 浏览器输入：
+    http://192.168.30.11
+    http://library.local（需 DNS 正常）
+  预期结果：返回网页内容，状态 200 OK
+
+访问控制：
+  仅允许 192.168.10.0/24（读者）
+  和    192.168.20.0/24（馆员）访问
+  外网访问由防火墙 AR2220 阻断`
   },
   ftp: {
     id: "ftp", label: "FTP 资源库\n.30.12", icon: "💾", x: 1010, y: 545, type: "server",
-    config: `! FTP Server (192.168.30.12) vsftpd
-anonymous_enable=NO
-local_enable=YES
-write_enable=NO
-xferlog_enable=YES
-pasv_enable=YES
-pasv_min_port=30000
-pasv_max_port=31000
-tcp_wrappers=YES
+    config: `# FTP 资源库服务器 (eNSP Server, IP: 192.168.30.12)
+# 在 eNSP 中双击 Server → 服务器信息 标签页配置
 
-# 内网白名单
-/etc/hosts.allow:
-vsftpd: 192.168.10. 192.168.20.
+静态 IP 设置：
+  IP 地址  : 192.168.30.12
+  子网掩码 : 255.255.255.0
+  网关     : 192.168.30.1
 
-local_root=/srv/ftp/library-resources`
+开启 FTP 服务：
+  Server → FtpServer 标签
+  → 勾选「启动」
+  → 设置共享文件目录
+  → 用户名 : ftpuser
+  → 密码   : Library2026
+  → 权限   : 只读（Read Only）
+
+访问验证：
+  读者PC 命令行输入：
+    ftp 192.168.30.12
+  或浏览器输入：
+    ftp://ftp.library.local
+  预期：列出文件目录，可下载文件`
   },
   reader1: { id: "reader1", label: "读者PC", icon: "💻", x: 80, y: 540, type: "endpoint" },
   reader2: { id: "reader2", label: "读者手机\n(无线)", icon: "📱", x: 310, y: 710, type: "endpoint" },
@@ -323,7 +492,7 @@ export default function App() {
       {/* Header */}
       <div style={{background:"linear-gradient(90deg,#0f172a,#1a1040)",borderBottom:"1px solid #1e3a5f",padding:"10px 20px",display:"flex",alignItems:"center",gap:12}}>
         <div style={{fontSize:18,fontWeight:900,color:"#38bdf8",letterSpacing:2}}>📚 LIBNET-SIM</div>
-        <div style={{fontSize:10,color:"#334155"}}>重庆移通学院 · 图书馆网络方案仿真 · 2026届毕业设计</div>
+        <div style={{fontSize:10,color:"#334155"}}>重庆移通学院 · 图书馆网络方案仿真 · eNSP华为版 · 2026届毕业设计</div>
         <div style={{marginLeft:"auto",display:"flex",gap:6}}>
           {[["topology","🗺 拓扑图"],["scenarios","⚡ 仿真场景"]].map(([t,l])=>(
             <button key={t} onClick={()=>setTab(t)} style={{padding:"3px 12px",borderRadius:3,border:"1px solid",borderColor:tab===t?"#38bdf8":"#1e3a5f",background:tab===t?"#0c2a3f":"transparent",color:tab===t?"#38bdf8":"#64748b",cursor:"pointer",fontSize:10,fontFamily:"inherit"}}>{l}</button>
@@ -466,7 +635,7 @@ export default function App() {
                   </div>
                 ))}
                 <div style={{marginTop:12,fontSize:8,color:"#1e3a5f",lineHeight:1.7}}>
-                  点击拓扑图中任意有配置的<br/>设备查看Cisco配置脚本
+                  点击拓扑图中任意有配置的<br/>设备查看华为VRP配置脚本
                 </div>
               </div>
             )}
@@ -474,7 +643,7 @@ export default function App() {
 
           {/* Stats */}
           <div style={{padding:10,borderTop:"1px solid #0f2030",fontSize:8.5,color:"#334155"}}>
-            {[["三层架构","核心+汇聚+接入"],["VLAN数","5个 (10/20/30/40/99)"],["IP规划","192.168.{10-40}.0/24"],["仿真工具","Cisco Packet Tracer"],["路由协议","OSPF / STP / RSTP"],["安全机制","ACL + NAT + WPA2-Ent"]].map(([k,v])=>(
+            {[["三层架构","核心+汇聚+接入"],["VLAN数","5个 (10/20/30/40/99)"],["IP规划","192.168.{10-40}.0/24"],["仿真工具","华为 eNSP"],["核心设备","S5700 / S3700 / AR2220"],["安全机制","ACL + NAT + WPA2"]].map(([k,v])=>(
               <div key={k} style={{display:"flex",justifyContent:"space-between",marginBottom:3}}>
                 <span style={{color:"#1e3a5f"}}>{k}</span>
                 <span style={{color:"#475569"}}>{v}</span>
